@@ -18,7 +18,9 @@ Global
 		{B9FDEB39-7BD7-40DB-A23D-885C1B0A20A9}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{B9FDEB39-7BD7-40DB-A23D-885C1B0A20A9}.Release|Any CPU.Build.0 = Release|Any CPU
 		{164708AF-65FD-40F8-75FC-2901398A3853}.Debug|Any CPU.ActiveCfg = Debug
+		{164708AF-65FD-40F8-75FC-2901398A3853}.Debug|Any CPU.Build.0 = Debug
 		{164708AF-65FD-40F8-75FC-2901398A3853}.Release|Any CPU.ActiveCfg = Release
+		{164708AF-65FD-40F8-75FC-2901398A3853}.Release|Any CPU.Build.0 = Release
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
