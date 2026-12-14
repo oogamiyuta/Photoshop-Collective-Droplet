@@ -70,15 +70,10 @@
             "ComponentsUrl" = "8:"
                 "Items"
                 {
-                    "{EDC2488A-8267-493A-A98E-7D9C3B36CDF3}:.NETFramework,Version=v4.7.2"
+                    "{EDC2488A-8267-493A-A98E-7D9C3B36CDF3}:Microsoft.NetCore.DesktopRuntime.11.0.x64"
                     {
-                    "Name" = "8:Microsoft .NET Framework 4.7.2 (x86 および x64)"
-                    "ProductCode" = "8:.NETFramework,Version=v4.7.2"
-                    }
-                    "{EDC2488A-8267-493A-A98E-7D9C3B36CDF3}:Microsoft.NetCore.CoreRuntime.8.0.x64"
-                    {
-                    "Name" = "8:.NET ランタイム 8.0.13 (x64)"
-                    "ProductCode" = "8:Microsoft.NetCore.CoreRuntime.8.0.x64"
+                    "Name" = "8:.NET デスクトップ ランタイム 11.0.1 (x64)"
+                    "ProductCode" = "8:Microsoft.NetCore.DesktopRuntime.11.0.x64"
                     }
                 }
             }
@@ -191,15 +186,15 @@
         {
         "Name" = "8:Microsoft Visual Studio"
         "ProductName" = "8:Photoshopまとめてドロップレット"
-        "ProductCode" = "8:{5DEBC1B8-5364-4880-9401-327CE65C6AF3}"
-        "PackageCode" = "8:{8238E70B-ABAD-4783-9901-4C67684C2BCB}"
+        "ProductCode" = "8:{366E075A-785B-40EF-A1FE-E1A736C32045}"
+        "PackageCode" = "8:{A43FC849-7F54-4FA2-95BC-5E75509D2416}"
         "UpgradeCode" = "8:{5B145047-25D8-4688-80B0-ED7AB14A9CD4}"
         "AspNetVersion" = "8:2.0.50727.0"
         "RestartWWWService" = "11:FALSE"
         "RemovePreviousVersions" = "11:TRUE"
         "DetectNewerInstalledVersion" = "11:TRUE"
         "InstallAllUsers" = "11:TRUE"
-        "ProductVersion" = "8:1.0.0"
+        "ProductVersion" = "8:1.1.0"
         "Manufacturer" = "8:大狼ユタ"
         "ARPHELPTELEPHONE" = "8:"
         "ARPHELPLINK" = "8:"
@@ -727,7 +722,7 @@
         {
             "{5259A561-127C-4D43-A0A1-72F10C7B3BF8}:_5EFD054FE131466DB308134E2A9E0E30"
             {
-            "SourcePath" = "8:..\\Photoshopまとめてドロップレット\\bin\\Release\\net8.0-windows\\publish\\win-x64\\Photoshopまとめてドロップレット.exe"
+            "SourcePath" = "8:..\\Photoshopまとめてドロップレット\\bin\\Release\\net11.0-windows\\publish\\win-x64\\Photoshopまとめてドロップレット.exe"
             "TargetName" = "8:"
             "Tag" = "8:"
             "Folder" = "8:_15C477DECA86422FB4FE1D3432CA2BE1"
@@ -749,7 +744,7 @@
             "OutputGroupCanonicalName" = "8:PublishItems"
             "OutputProjectGuid" = "8:{B9FDEB39-7BD7-40DB-A23D-885C1B0A20A9}"
             "ShowKeyOutput" = "11:TRUE"
-            "PublishProfilePath" = "8:My Project\\PublishProfiles\\FolderProfile.pubxml"
+            "PublishProfilePath" = "8:My Project\\PublishProfiles\\win-x64.pubxml"
                 "ExcludeFilters"
                 {
                 }
