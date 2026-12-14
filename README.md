@@ -25,3 +25,9 @@
 ## 最低環境
 ・Windows10以上 64bit
 ・Photoshop CS or CC (ドロップレット機能があるVer)
+
+## ライセンス
+
+Copyright (c) 大狼ユタ (oogamiyuta)
+
+本ソフトウェアはApache License 2.0の下で提供されています。詳細は [LICENSE](LICENSE) を参照してください。
