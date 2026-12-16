@@ -1,0 +1,331 @@
+﻿Imports System.IO
+Imports System.Text.Json
+
+' COMやUIに依存しないロジック部。selftestから直接検証できる。
+Public Class JobPreset
+    Public Property Name As String = ""
+    Public Property DropletPath As String = ""
+    Public Property InputFolder As String = ""
+    Public Property Extensions As String = ".png;.jpg;.jpeg;.tiff;.bmp"
+    Public Property IncludeSubfolders As Boolean = True
+End Class
+
+Public Class CompletionRecord
+    Public Property DropletPath As String = ""
+    Public Property FolderPath As String = ""
+    Public Property FileCount As Integer
+    Public Property CompletedAt As DateTime
+End Class
+
+Public Class FolderJob
+    Public Property DropletPath As String = ""
+    Public Property FolderPath As String = ""
+    Public Property Files As New List(Of String)()
+End Class
+
+Public Module DropletJobLogic
+    Public Const DefaultMaxArgumentLength As Integer = 30000
+
+    Public Function NormalizeExtensions(text As String) As List(Of String)
+        Dim result As New List(Of String)()
+        If String.IsNullOrWhiteSpace(text) Then Return result
+        For Each part In text.Split({";"c, ","c, " "c}, StringSplitOptions.RemoveEmptyEntries)
+            Dim ext = part.Trim().ToLowerInvariant()
+            If ext = "" Then Continue For
+            If Not ext.StartsWith(".") Then ext = "." & ext
+            If Not result.Contains(ext) Then result.Add(ext)
+        Next
+        Return result
+    End Function
+
+    Public Function IsTargetFile(filePath As String, extensions As IEnumerable(Of String)) As Boolean
+        Dim ext = Path.GetExtension(filePath).ToLowerInvariant()
+        Return extensions.Any(Function(e) String.Equals(e, ext, StringComparison.OrdinalIgnoreCase))
+    End Function
+
+    Public Function CollectFiles(folder As String, extensions As IEnumerable(Of String),
+                                 includeSubfolders As Boolean) As List(Of String)
+        Dim result As New List(Of String)()
+        If String.IsNullOrWhiteSpace(folder) OrElse Not Directory.Exists(folder) Then Return result
+        Dim exts = extensions.ToList()
+        Dim opt = If(includeSubfolders, SearchOption.AllDirectories, SearchOption.TopDirectoryOnly)
+        Try
+            For Each f In Directory.EnumerateFiles(folder, "*", opt)
+                If IsTargetFile(f, exts) Then result.Add(f)
+            Next
+        Catch ex As UnauthorizedAccessException
+            ' アクセスできないフォルダは列挙できた分だけ返す
+        Catch ex As IOException
+        End Try
+        result.Sort(StringComparer.OrdinalIgnoreCase)
+        Return result.Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+    End Function
+
+    ' 投入項目(ファイル/フォルダ混在)をフォルダ単位のジョブへまとめる
+    Public Function BuildFolderJobs(dropletPath As String, items As IEnumerable(Of String),
+                                    extensions As IEnumerable(Of String),
+                                    includeSubfolders As Boolean) As List(Of FolderJob)
+        Dim groups As New Dictionary(Of String, FolderJob)(StringComparer.OrdinalIgnoreCase)
+        Dim exts = extensions.ToList()
+        Dim addFile = Sub(filePath As String)
+                          Dim parent = Path.GetDirectoryName(filePath)
+                          If String.IsNullOrEmpty(parent) Then parent = filePath
+                          If Not groups.ContainsKey(parent) Then
+                              groups(parent) = New FolderJob With {.DropletPath = dropletPath, .FolderPath = parent}
+                          End If
+                          If Not groups(parent).Files.Contains(filePath, StringComparer.OrdinalIgnoreCase) Then
+                              groups(parent).Files.Add(filePath)
+                          End If
+                      End Sub
+        For Each item In items
+            If Directory.Exists(item) Then
+                For Each f In CollectFiles(item, exts, includeSubfolders)
+                    addFile(f)
+                Next
+            ElseIf File.Exists(item) AndAlso IsTargetFile(item, exts) Then
+                addFile(item)
+            End If
+        Next
+        Dim jobs = groups.Values.ToList()
+        For Each j In jobs
+            j.Files.Sort(StringComparer.OrdinalIgnoreCase)
+        Next
+        jobs.Sort(Function(a, b) String.Compare(a.FolderPath, b.FolderPath, StringComparison.OrdinalIgnoreCase))
+        Return jobs
+    End Function
+
+    Public Function QuoteArgument(value As String) As String
+        Return Chr(34) & value.Replace(Chr(34), "\" & Chr(34)) & Chr(34)
+    End Function
+
+    Public Function BuildArguments(files As IEnumerable(Of String)) As String
+        Return String.Join(" ", files.Select(Function(f) QuoteArgument(f)))
+    End Function
+
+    ' 引数文字列が上限未満になる単位へ分割する。単体で上限を超えるファイルは単独チャンクにする。
+    Public Function SplitByArgumentLength(files As IEnumerable(Of String),
+                                          Optional maxLength As Integer = DefaultMaxArgumentLength) As List(Of List(Of String))
+        If maxLength <= 0 Then Throw New ArgumentOutOfRangeException(NameOf(maxLength))
+        Dim chunks As New List(Of List(Of String))()
+        Dim current As New List(Of String)()
+        Dim currentLength = 0
+        For Each f In files
+            Dim quotedLength = QuoteArgument(f).Length
+            Dim addedLength = If(current.Count = 0, quotedLength, quotedLength + 1)
+            If current.Count > 0 AndAlso currentLength + addedLength > maxLength Then
+                chunks.Add(current)
+                current = New List(Of String)()
+                currentLength = 0
+                addedLength = quotedLength
+            End If
+            current.Add(f)
+            currentLength += addedLength
+        Next
+        If current.Count > 0 Then chunks.Add(current)
+        Return chunks
+    End Function
+End Module
+
+Public Class PresetStore
+    Private ReadOnly _filePath As String
+    Public Property Presets As New List(Of JobPreset)()
+
+    Public Sub New(filePath As String)
+        _filePath = filePath
+        Load()
+    End Sub
+
+    Public Sub Load()
+        Presets = New List(Of JobPreset)()
+        If Not File.Exists(_filePath) Then Return
+        Try
+            Dim loaded = JsonSerializer.Deserialize(Of List(Of JobPreset))(File.ReadAllText(_filePath))
+            If loaded IsNot Nothing Then Presets = loaded
+        Catch ex As Exception
+            Presets = New List(Of JobPreset)()
+        End Try
+    End Sub
+
+    Public Sub Save()
+        Dim dir = Path.GetDirectoryName(_filePath)
+        If Not String.IsNullOrEmpty(dir) Then Directory.CreateDirectory(dir)
+        File.WriteAllText(_filePath, JsonSerializer.Serialize(Presets,
+            New JsonSerializerOptions With {.WriteIndented = True}))
+    End Sub
+
+    Public Sub Upsert(preset As JobPreset)
+        Dim existing = Presets.FirstOrDefault(
+            Function(p) String.Equals(p.Name, preset.Name, StringComparison.OrdinalIgnoreCase))
+        If existing Is Nothing Then
+            Presets.Add(preset)
+        Else
+            existing.DropletPath = preset.DropletPath
+            existing.InputFolder = preset.InputFolder
+            existing.Extensions = preset.Extensions
+            existing.IncludeSubfolders = preset.IncludeSubfolders
+        End If
+        Save()
+    End Sub
+
+    Public Function Remove(name As String) As Boolean
+        Dim existing = Presets.FirstOrDefault(
+            Function(p) String.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))
+        If existing Is Nothing Then Return False
+        Presets.Remove(existing)
+        Save()
+        Return True
+    End Function
+
+    Public Function Find(name As String) As JobPreset
+        Return Presets.FirstOrDefault(
+            Function(p) String.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))
+    End Function
+End Class
+
+Public Class CompletionStore
+    Private ReadOnly _filePath As String
+    Public Property Records As New List(Of CompletionRecord)()
+
+    Public Sub New(filePath As String)
+        _filePath = filePath
+        Load()
+    End Sub
+
+    Public Sub Load()
+        Records = New List(Of CompletionRecord)()
+        If Not File.Exists(_filePath) Then Return
+        Try
+            Dim loaded = JsonSerializer.Deserialize(Of List(Of CompletionRecord))(File.ReadAllText(_filePath))
+            If loaded IsNot Nothing Then Records = loaded
+        Catch ex As Exception
+            Records = New List(Of CompletionRecord)()
+        End Try
+    End Sub
+
+    Public Sub Save()
+        Dim dir = Path.GetDirectoryName(_filePath)
+        If Not String.IsNullOrEmpty(dir) Then Directory.CreateDirectory(dir)
+        File.WriteAllText(_filePath, JsonSerializer.Serialize(Records,
+            New JsonSerializerOptions With {.WriteIndented = True}))
+    End Sub
+
+    ' 同じドロップレット・同じフォルダ・同じ対象件数なら完了済みとみなす。
+    ' 件数が変わっていれば新規ファイル追加と判断して再処理対象にする。
+    Public Function IsCompleted(dropletPath As String, folderPath As String, fileCount As Integer) As Boolean
+        Return Records.Any(Function(r) String.Equals(r.DropletPath, dropletPath, StringComparison.OrdinalIgnoreCase) AndAlso
+                                       String.Equals(r.FolderPath, folderPath, StringComparison.OrdinalIgnoreCase) AndAlso
+                                       r.FileCount = fileCount)
+    End Function
+
+    Public Sub MarkCompleted(dropletPath As String, folderPath As String, fileCount As Integer,
+                             Optional completedAt As DateTime? = Nothing)
+        Dim existing = Records.FirstOrDefault(
+            Function(r) String.Equals(r.DropletPath, dropletPath, StringComparison.OrdinalIgnoreCase) AndAlso
+                        String.Equals(r.FolderPath, folderPath, StringComparison.OrdinalIgnoreCase))
+        If existing Is Nothing Then
+            Records.Add(New CompletionRecord With {
+                .DropletPath = dropletPath, .FolderPath = folderPath,
+                .FileCount = fileCount, .CompletedAt = If(completedAt, DateTime.Now)})
+        Else
+            existing.FileCount = fileCount
+            existing.CompletedAt = If(completedAt, DateTime.Now)
+        End If
+        Save()
+    End Sub
+End Class
+
+' コピー完了待ち判定: 同じスナップショット(件数・合計サイズ・最新更新時刻)が
+' 必要回数続いたら安定したとみなす。
+Public Class StabilityChecker
+    Private ReadOnly _requiredStableCount As Integer
+    Private _lastSignature As String = Nothing
+    Private _stableCount As Integer = 0
+
+    Public Sub New(Optional requiredStableCount As Integer = 2)
+        _requiredStableCount = Math.Max(1, requiredStableCount)
+    End Sub
+
+    Public Function Observe(signature As String) As Boolean
+        If signature Is Nothing OrElse signature = "" Then
+            _lastSignature = Nothing
+            _stableCount = 0
+            Return False
+        End If
+        If signature = _lastSignature Then
+            _stableCount += 1
+        Else
+            _lastSignature = signature
+            _stableCount = 1
+        End If
+        Return _stableCount >= _requiredStableCount
+    End Function
+
+    Public Sub Reset()
+        _lastSignature = Nothing
+        _stableCount = 0
+    End Sub
+
+    Public Shared Function FolderSignature(folder As String, extensions As IEnumerable(Of String)) As String
+        Dim files = DropletJobLogic.CollectFiles(folder, extensions, True)
+        If files.Count = 0 Then Return ""
+        Dim totalSize As Long = 0
+        Dim latest As DateTime = DateTime.MinValue
+        For Each f In files
+            Try
+                Dim info As New FileInfo(f)
+                totalSize += info.Length
+                If info.LastWriteTimeUtc > latest Then latest = info.LastWriteTimeUtc
+            Catch ex As IOException
+                Return ""
+            End Try
+        Next
+        Return $"{files.Count}|{totalSize}|{latest.Ticks}"
+    End Function
+
+    ' 全ファイルが共有読み取りで開けるか(コピー中ロックの検知)
+    Public Shared Function CanOpenAll(folder As String, extensions As IEnumerable(Of String)) As Boolean
+        For Each f In DropletJobLogic.CollectFiles(folder, extensions, True)
+            Try
+                Using fs = New FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)
+                End Using
+            Catch ex As IOException
+                Return False
+            Catch ex As UnauthorizedAccessException
+                Return False
+            End Try
+        Next
+        Return True
+    End Function
+End Class
+
+' 直列実行キュー(重複投入の除去付き)
+Public Class FolderJobQueue
+    Private ReadOnly _queue As New Queue(Of FolderJob)()
+    Private ReadOnly _keys As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+
+    Private Shared Function KeyOf(job As FolderJob) As String
+        Return job.DropletPath & "|" & job.FolderPath
+    End Function
+
+    Public Function Enqueue(job As FolderJob) As Boolean
+        If Not _keys.Add(KeyOf(job)) Then Return False
+        _queue.Enqueue(job)
+        Return True
+    End Function
+
+    Public Function TryDequeue(ByRef job As FolderJob) As Boolean
+        If _queue.Count = 0 Then
+            job = Nothing
+            Return False
+        End If
+        job = _queue.Dequeue()
+        _keys.Remove(KeyOf(job))
+        Return True
+    End Function
+
+    Public ReadOnly Property Count As Integer
+        Get
+            Return _queue.Count
+        End Get
+    End Property
+End Class
