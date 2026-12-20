@@ -129,6 +129,7 @@ Public Module DropletJobLogic
         Dim summary As New DryRunSummary()
         Dim exts = extensions.ToList()
         Dim seenTargets As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        Dim seenExcluded As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
         Dim addFile = Sub(filePath As String)
                           Dim ext = Path.GetExtension(filePath)
                           Dim size As Long = 0
@@ -142,7 +143,7 @@ Public Module DropletJobLogic
                                   summary.TargetFiles.Add(New DryRunFileItem With {
                                       .FilePath = filePath, .SizeBytes = size, .IsTarget = True})
                               End If
-                          Else
+                          ElseIf seenExcluded.Add(filePath) Then
                               summary.ExcludedFiles.Add(New DryRunFileItem With {
                                   .FilePath = filePath, .SizeBytes = size, .IsTarget = False,
                                   .ExcludeReason = $"対象拡張子外({If(String.IsNullOrEmpty(ext), "拡張子なし", ext.ToLowerInvariant())})"})
@@ -163,7 +164,7 @@ Public Module DropletJobLogic
                 Next
             ElseIf File.Exists(item) Then
                 addFile(item)
-            Else
+            ElseIf seenExcluded.Add(item) Then
                 summary.ExcludedFiles.Add(New DryRunFileItem With {
                     .FilePath = item, .SizeBytes = 0, .IsTarget = False,
                     .ExcludeReason = "ファイル・フォルダが存在しない"})

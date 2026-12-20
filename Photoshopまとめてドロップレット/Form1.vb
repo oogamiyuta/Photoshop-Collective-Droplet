@@ -43,6 +43,7 @@ Public Class Form1
         ListBox2.Height = 58
         Label2.Location = New Point(2, 158)
         Height = 620
+        Width = Math.Max(Width, 930)
 
         Dim lblPreset As New Label With {.Text = "ジョブプリセット", .Location = New Point(2, 28), .AutoSize = True}
         presetCombo = New ComboBox With {.Location = New Point(105, 25), .Size = New Size(200, 23),

@@ -137,6 +137,8 @@ Public Module SelfTest
               dryMissing.ExcludedFiles(0).ExcludeReason.Contains("存在しない"))
         Dim dryDup = DropletJobLogic.BuildDryRun({Path.Combine(inDir, "a.png"), Path.Combine(inDir, "a.png")}, exts, True)
         Check("ドライラン重複除去", dryDup.TargetCount = 1)
+        Dim dryOverlap = DropletJobLogic.BuildDryRun({inDir, inDir}, exts, True)
+        Check("ドライラン対象外も重複除去", dryOverlap.TargetCount = 2 AndAlso dryOverlap.ExcludedCount = 1)
 
         ' 直列キュー重複除去
         Dim queue As New FolderJobQueue()
