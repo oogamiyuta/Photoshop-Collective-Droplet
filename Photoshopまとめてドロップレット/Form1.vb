@@ -26,6 +26,7 @@ Public Class Form1
     Private chkSubfolders As CheckBox
     Private chkWatch As CheckBox
     Private chkForce As CheckBox
+    Private btnDryRun As Button
 
     Private Sub Form1_Load(sender As Object, e As EventArgs) Handles MyBase.Load
         presetStore = New PresetStore(Path.Combine(Application.UserAppDataPath, "job-presets.json"))
@@ -65,8 +66,11 @@ Public Class Form1
         chkSubfolders = New CheckBox With {.Text = "サブフォルダ含む", .Location = New Point(690, 53),
             .AutoSize = True, .Checked = True}
 
+        btnDryRun = New Button With {.Text = "ドライラン", .Location = New Point(810, 50), .Size = New Size(80, 23)}
+        AddHandler btnDryRun.Click, AddressOf BtnDryRun_Click
+
         Controls.AddRange({lblPreset, presetCombo, btnPresetSave, btnPresetDelete, chkWatch, chkForce,
-                           lblInput, txtInputFolder, btnBrowseInput, lblExt, txtExtensions, chkSubfolders})
+                           lblInput, txtInputFolder, btnBrowseInput, lblExt, txtExtensions, chkSubfolders, btnDryRun})
 
         watchTimer = New System.Windows.Forms.Timer With {.Interval = 2000}
         AddHandler watchTimer.Tick, AddressOf WatchTimer_Tick
@@ -205,6 +209,48 @@ Public Class Form1
         Else
             e.Effect = DragDropEffects.None
         End If
+    End Sub
+
+
+    ' ドライラン: 実行処理を呼ばず、対象ファイルと対象外(理由付き)を表形式で表示する
+    Private Sub BtnDryRun_Click(sender As Object, e As EventArgs)
+        Dim items = ListBox1.Items.Cast(Of String)().ToList()
+        If items.Count = 0 AndAlso Directory.Exists(txtInputFolder.Text.Trim()) Then
+            items.Add(txtInputFolder.Text.Trim())
+        End If
+        If items.Count = 0 Then
+            MessageBox.Show("対象がありません。画像・フォルダを追加するか入力フォルダを指定してください。", "ドライラン")
+            Return
+        End If
+        Dim summary = DropletJobLogic.BuildDryRun(items, CurrentExtensions(), chkSubfolders.Checked)
+        ShowDryRun(summary)
+        Log($"ドライラン: 対象 {summary.TargetCount} 件 / 合計 {summary.TotalSizeBytes:N0} バイト / 対象外 {summary.ExcludedCount} 件")
+    End Sub
+
+    Private Sub ShowDryRun(summary As DryRunSummary)
+        Using dlg As New Form With {.Text = $"ドライラン(実行しません) - 対象 {summary.TargetCount} 件 / 合計容量 {summary.TotalSizeBytes:N0} バイト / 対象外 {summary.ExcludedCount} 件",
+            .Width = 1000, .Height = 560, .StartPosition = FormStartPosition.CenterParent}
+            Dim grid As New DataGridView With {.Dock = DockStyle.Fill, .ReadOnly = True,
+                .AllowUserToAddRows = False, .AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill}
+            grid.ColumnCount = 4
+            grid.Columns(0).HeaderText = "ファイル"
+            grid.Columns(1).HeaderText = "対象/対象外"
+            grid.Columns(2).HeaderText = "容量(バイト)"
+            grid.Columns(3).HeaderText = "対象外の理由"
+            For Each f In summary.TargetFiles
+                grid.Rows.Add(f.FilePath, "対象", f.SizeBytes, "")
+            Next
+            For Each f In summary.ExcludedFiles
+                grid.Rows.Add(f.FilePath, "対象外", f.SizeBytes, f.ExcludeReason)
+            Next
+            Dim closeBtn As New Button With {.Text = "閉じる", .DialogResult = DialogResult.Cancel, .Width = 110}
+            Dim panel As New FlowLayoutPanel With {.Dock = DockStyle.Bottom, .Height = 40, .FlowDirection = FlowDirection.RightToLeft}
+            panel.Controls.Add(closeBtn)
+            dlg.Controls.Add(grid)
+            dlg.Controls.Add(panel)
+            dlg.CancelButton = closeBtn
+            dlg.ShowDialog(Me)
+        End Using
     End Sub
 
     Private Async Sub Button1_Click(sender As Object, e As EventArgs) Handles Button1.Click

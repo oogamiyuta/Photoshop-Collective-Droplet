@@ -23,6 +23,34 @@ Public Class FolderJob
     Public Property Files As New List(Of String)()
 End Class
 
+Public Class DryRunFileItem
+    Public Property FilePath As String = ""
+    Public Property SizeBytes As Long
+    Public Property IsTarget As Boolean
+    ''' <summary>対象外の理由(対象ファイルでは空)。</summary>
+    Public Property ExcludeReason As String = ""
+End Class
+
+Public Class DryRunSummary
+    Public Property TargetFiles As New List(Of DryRunFileItem)()
+    Public Property ExcludedFiles As New List(Of DryRunFileItem)()
+    Public ReadOnly Property TargetCount As Integer
+        Get
+            Return TargetFiles.Count
+        End Get
+    End Property
+    Public ReadOnly Property ExcludedCount As Integer
+        Get
+            Return ExcludedFiles.Count
+        End Get
+    End Property
+    Public ReadOnly Property TotalSizeBytes As Long
+        Get
+            Return TargetFiles.Sum(Function(f) f.SizeBytes)
+        End Get
+    End Property
+End Class
+
 Public Module DropletJobLogic
     Public Const DefaultMaxArgumentLength As Integer = 30000
 
@@ -92,6 +120,57 @@ Public Module DropletJobLogic
         Next
         jobs.Sort(Function(a, b) String.Compare(a.FolderPath, b.FolderPath, StringComparison.OrdinalIgnoreCase))
         Return jobs
+    End Function
+
+    ' ドライラン: 実行処理を呼ばず、投入項目から対象ファイルと対象外(理由付き)だけを列挙する。
+    Public Function BuildDryRun(items As IEnumerable(Of String),
+                                extensions As IEnumerable(Of String),
+                                includeSubfolders As Boolean) As DryRunSummary
+        Dim summary As New DryRunSummary()
+        Dim exts = extensions.ToList()
+        Dim seenTargets As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        Dim addFile = Sub(filePath As String)
+                          Dim ext = Path.GetExtension(filePath)
+                          Dim size As Long = 0
+                          Try
+                              size = New FileInfo(filePath).Length
+                          Catch ex As IOException
+                          Catch ex As UnauthorizedAccessException
+                          End Try
+                          If IsTargetFile(filePath, exts) Then
+                              If seenTargets.Add(filePath) Then
+                                  summary.TargetFiles.Add(New DryRunFileItem With {
+                                      .FilePath = filePath, .SizeBytes = size, .IsTarget = True})
+                              End If
+                          Else
+                              summary.ExcludedFiles.Add(New DryRunFileItem With {
+                                  .FilePath = filePath, .SizeBytes = size, .IsTarget = False,
+                                  .ExcludeReason = $"対象拡張子外({If(String.IsNullOrEmpty(ext), "拡張子なし", ext.ToLowerInvariant())})"})
+                          End If
+                      End Sub
+        For Each item In items
+            If Directory.Exists(item) Then
+                Dim opt = If(includeSubfolders, SearchOption.AllDirectories, SearchOption.TopDirectoryOnly)
+                Dim found As New List(Of String)()
+                Try
+                    found.AddRange(Directory.EnumerateFiles(item, "*", opt))
+                Catch ex As UnauthorizedAccessException
+                Catch ex As IOException
+                End Try
+                found.Sort(StringComparer.OrdinalIgnoreCase)
+                For Each f In found
+                    addFile(f)
+                Next
+            ElseIf File.Exists(item) Then
+                addFile(item)
+            Else
+                summary.ExcludedFiles.Add(New DryRunFileItem With {
+                    .FilePath = item, .SizeBytes = 0, .IsTarget = False,
+                    .ExcludeReason = "ファイル・フォルダが存在しない"})
+            End If
+        Next
+        summary.TargetFiles.Sort(Function(a, b) String.Compare(a.FilePath, b.FilePath, StringComparison.OrdinalIgnoreCase))
+        Return summary
     End Function
 
     Public Function QuoteArgument(value As String) As String
