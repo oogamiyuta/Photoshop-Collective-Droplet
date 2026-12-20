@@ -126,6 +126,20 @@ Public Module SelfTest
         Check("サイズ変化で署名変化", StabilityChecker.FolderSignature(inDir, exts) <> sig1)
         Check("開けるファイル判定", StabilityChecker.CanOpenAll(inDir, exts))
 
+        ' ドライラン(297): 実行せず対象・対象外と理由を列挙する
+        Dim dry = DropletJobLogic.BuildDryRun({inDir}, exts, True)
+        Check("ドライラン対象件数", dry.TargetCount = 2)
+        Check("ドライラン対象外件数", dry.ExcludedCount = 1 AndAlso dry.ExcludedFiles(0).FilePath.EndsWith("b.txt"))
+        Check("ドライラン除外理由は拡張子外", dry.ExcludedFiles(0).ExcludeReason.Contains("対象拡張子外"))
+        Check("ドライラン合計容量", dry.TotalSizeBytes = 5 + 3)
+        Dim dryMissing = DropletJobLogic.BuildDryRun({Path.Combine(root, "missing.png")}, exts, True)
+        Check("ドライラン存在しない項目は対象外", dryMissing.TargetCount = 0 AndAlso dryMissing.ExcludedCount = 1 AndAlso
+              dryMissing.ExcludedFiles(0).ExcludeReason.Contains("存在しない"))
+        Dim dryDup = DropletJobLogic.BuildDryRun({Path.Combine(inDir, "a.png"), Path.Combine(inDir, "a.png")}, exts, True)
+        Check("ドライラン重複除去", dryDup.TargetCount = 1)
+        Dim dryOverlap = DropletJobLogic.BuildDryRun({inDir, inDir}, exts, True)
+        Check("ドライラン対象外も重複除去", dryOverlap.TargetCount = 2 AndAlso dryOverlap.ExcludedCount = 1)
+
         ' 直列キュー重複除去
         Dim queue As New FolderJobQueue()
         Dim job1 As New FolderJob With {.DropletPath = "drop.exe", .FolderPath = inDir}
