@@ -27,6 +27,8 @@ Public Class Form1
     Private chkWatch As CheckBox
     Private chkForce As CheckBox
     Private btnDryRun As Button
+    Private btnProgress As Button
+    Private lastProgressReport As ProgressReport
 
     Private Sub Form1_Load(sender As Object, e As EventArgs) Handles MyBase.Load
         presetStore = New PresetStore(Path.Combine(Application.UserAppDataPath, "job-presets.json"))
@@ -69,9 +71,13 @@ Public Class Form1
 
         btnDryRun = New Button With {.Text = "ドライラン", .Location = New Point(810, 50), .Size = New Size(80, 23)}
         AddHandler btnDryRun.Click, AddressOf BtnDryRun_Click
+        btnProgress = New Button With {.Text = "進捗・再実行", .Location = New Point(825, 24), .Size = New Size(100, 23)}
+        AddHandler btnProgress.Click, AddressOf BtnProgress_Click
+        Width = Math.Max(Width, 960)
 
         Controls.AddRange({lblPreset, presetCombo, btnPresetSave, btnPresetDelete, chkWatch, chkForce,
-                           lblInput, txtInputFolder, btnBrowseInput, lblExt, txtExtensions, chkSubfolders, btnDryRun})
+                           lblInput, txtInputFolder, btnBrowseInput, lblExt, txtExtensions, chkSubfolders, btnDryRun,
+                           btnProgress})
 
         watchTimer = New System.Windows.Forms.Timer With {.Interval = 2000}
         AddHandler watchTimer.Tick, AddressOf WatchTimer_Tick
@@ -214,6 +220,45 @@ Public Class Form1
 
 
     ' ドライラン: 実行処理を呼ばず、対象ファイルと対象外(理由付き)を表形式で表示する
+    Private Sub BtnProgress_Click(sender As Object, e As EventArgs)
+        If lastProgressReport Is Nothing Then
+            MessageBox.Show("まだ処理を実行していません。処理後に進捗が表示されます。", "進捗・再実行")
+            Return
+        End If
+        ShowProgress(lastProgressReport)
+    End Sub
+
+    Private Sub ShowProgress(report As ProgressReport)
+        Using dlg As New Form With {.Text = $"進捗 - 完了 {report.CompletedCount}/{report.Total} 件 / 失敗 {report.FailedCount} 件 / 未処理 {report.UnprocessedCount} 件",
+            .Width = 1000, .Height = 560, .StartPosition = FormStartPosition.CenterParent}
+            Dim grid As New DataGridView With {.Dock = DockStyle.Fill, .ReadOnly = True,
+                .AllowUserToAddRows = False, .AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill}
+            grid.ColumnCount = 3
+            grid.Columns(0).HeaderText = "ファイル"
+            grid.Columns(1).HeaderText = "状態"
+            grid.Columns(2).HeaderText = "理由"
+            For Each item In report.Items
+                grid.Rows.Add(item.FilePath, DropletProgressLogic.StatusText(item.Status), item.Reason)
+            Next
+            Dim saveBtn As New Button With {.Text = "再実行リストCSVを保存", .Width = 180}
+            AddHandler saveBtn.Click, Sub()
+                                          Using sfd As New SaveFileDialog With {.Filter = "CSVファイル|*.csv", .FileName = "retry-list.csv"}
+                                              If sfd.ShowDialog(dlg) = DialogResult.OK Then
+                                                  File.WriteAllText(sfd.FileName, DropletProgressLogic.BuildProgressCsv(report, True))
+                                              End If
+                                          End Using
+                                      End Sub
+            Dim closeBtn As New Button With {.Text = "閉じる", .DialogResult = DialogResult.Cancel, .Width = 110}
+            Dim panel As New FlowLayoutPanel With {.Dock = DockStyle.Bottom, .Height = 40, .FlowDirection = FlowDirection.RightToLeft}
+            panel.Controls.Add(closeBtn)
+            panel.Controls.Add(saveBtn)
+            dlg.Controls.Add(grid)
+            dlg.Controls.Add(panel)
+            dlg.CancelButton = closeBtn
+            dlg.ShowDialog(Me)
+        End Using
+    End Sub
+
     Private Sub BtnDryRun_Click(sender As Object, e As EventArgs)
         Dim items = ListBox1.Items.Cast(Of String)().ToList()
         If items.Count = 0 AndAlso Directory.Exists(txtInputFolder.Text.Trim()) Then
@@ -287,7 +332,19 @@ Public Class Form1
         Try
             Dim job As FolderJob = Nothing
             While jobQueue.TryDequeue(job)
+                Dim snapshotBefore = DropletProgressLogic.TakeSnapshot(job.Files)
                 Dim ok = Await ExecuteFolderJobAsync(job)
+                Dim snapshotAfter = DropletProgressLogic.TakeSnapshot(job.Files)
+                Dim failedFiles As IEnumerable(Of String) = If(ok, Enumerable.Empty(Of String)(), job.Files)
+                Dim report = DropletProgressLogic.BuildReport(job.Files, snapshotBefore, snapshotAfter, failedFiles)
+                lastProgressReport = report
+                Log($"進捗: {job.FolderPath} 完了 {report.CompletedCount}/{report.Total} 件 / 失敗 {report.FailedCount} 件 / 未処理 {report.UnprocessedCount} 件")
+                Dim retryList = DropletProgressLogic.BuildRetryList(report)
+                If retryList.Count > 0 Then
+                    Dim retryCsvPath = Path.Combine(Application.UserAppDataPath, "retry-list.csv")
+                    File.WriteAllText(retryCsvPath, DropletProgressLogic.BuildProgressCsv(report, True))
+                    Log($"再実行リスト(失敗+未処理 {retryList.Count} 件)を保存しました: {retryCsvPath}")
+                End If
                 If ok Then
                     completionStore.MarkCompleted(job.DropletPath, job.FolderPath, job.Files.Count)
                     Log($"処理が完了しました: {job.FolderPath} ({job.Files.Count}件)")
