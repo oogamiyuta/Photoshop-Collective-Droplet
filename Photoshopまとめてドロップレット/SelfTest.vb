@@ -140,6 +140,44 @@ Public Module SelfTest
         Dim dryOverlap = DropletJobLogic.BuildDryRun({inDir, inDir}, exts, True)
         Check("ドライラン対象外も重複除去", dryOverlap.TargetCount = 2 AndAlso dryOverlap.ExcludedCount = 1)
 
+        ' 進捗判定(313): 処理前後スナップショットの差分で完了/失敗/未処理を判定する
+        Dim progDir = Path.Combine(root, "progress")
+        Directory.CreateDirectory(progDir)
+        Dim px = Path.Combine(progDir, "x.png")
+        Dim py = Path.Combine(progDir, "y.png")
+        Dim pz = Path.Combine(progDir, "z.png")
+        Dim pw = Path.Combine(progDir, "w.png")
+        File.WriteAllText(px, "1")
+        File.WriteAllText(py, "22")
+        File.WriteAllText(pz, "333")
+        Dim snapBefore = DropletProgressLogic.TakeSnapshot({px, py, pz, pw})
+        Check("スナップショットは存在分のみ", snapBefore.Count = 3)
+        File.AppendAllText(px, "changed")
+        File.WriteAllText(pw, "new")
+        Dim snapAfter = DropletProgressLogic.TakeSnapshot({px, py, pz, pw})
+        Dim report = DropletProgressLogic.BuildReport({px, py, pz, pw}, snapBefore, snapAfter, {pz})
+        Dim byName = report.Items.ToDictionary(Function(i) Path.GetFileName(i.FilePath))
+        Check("変化したファイルは完了", byName("x.png").Status = FileProgressStatus.Completed)
+        Check("新規作成は完了", byName("w.png").Status = FileProgressStatus.Completed)
+        Check("変化なしは未処理", byName("y.png").Status = FileProgressStatus.Unprocessed)
+        Check("失敗記録は失敗", byName("z.png").Status = FileProgressStatus.Failed)
+        Check("進捗集計", report.Total = 4 AndAlso report.CompletedCount = 2 AndAlso
+              report.FailedCount = 1 AndAlso report.UnprocessedCount = 1 AndAlso
+              Math.Abs(report.ProgressRate - 0.5) < 0.0001)
+        Check("フォルダ別集計", report.Folders.Count = 1 AndAlso report.Folders(0).Total = 4 AndAlso
+              report.Folders(0).Completed = 2)
+        Dim retry = DropletProgressLogic.BuildRetryList(report)
+        Check("再実行リストは失敗と未処理だけ", retry.Count = 2 AndAlso retry.Contains(py) AndAlso retry.Contains(pz))
+        Dim retryCsv = DropletProgressLogic.BuildProgressCsv(report, True)
+        Check("再実行CSVに完了を含まない", retryCsv.Contains("ファイル,フォルダ,状態,理由") AndAlso
+              Not retryCsv.Contains("x.png") AndAlso retryCsv.Contains("z.png") AndAlso retryCsv.Contains("失敗"))
+        Dim allCsv = DropletProgressLogic.BuildProgressCsv(report, False)
+        Check("進捗CSVは全件含む", allCsv.Contains("x.png") AndAlso allCsv.Contains("完了"))
+        Check("CSVエスケープ", DropletProgressLogic.CsvEscape("a,""b""") = Chr(34) & "a," & Chr(34) & Chr(34) & "b" & Chr(34) & Chr(34) & Chr(34))
+        Check("フォルダスナップショット", DropletProgressLogic.TakeFolderSnapshot(progDir, exts, False).Count = 4)
+        Dim emptyReport = DropletProgressLogic.BuildReport(New List(Of String)(), snapBefore, snapAfter, Nothing)
+        Check("空入力の進捗率は0", emptyReport.Total = 0 AndAlso emptyReport.ProgressRate = 0)
+
         ' 直列キュー重複除去
         Dim queue As New FolderJobQueue()
         Dim job1 As New FolderJob With {.DropletPath = "drop.exe", .FolderPath = inDir}
