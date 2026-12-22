@@ -27,6 +27,8 @@ Public Class Form1
     Private chkWatch As CheckBox
     Private chkForce As CheckBox
     Private btnDryRun As Button
+    Private btnProfileExport As Button
+    Private btnProfileImport As Button
 
     Private Sub Form1_Load(sender As Object, e As EventArgs) Handles MyBase.Load
         presetStore = New PresetStore(Path.Combine(Application.UserAppDataPath, "job-presets.json"))
@@ -69,9 +71,15 @@ Public Class Form1
 
         btnDryRun = New Button With {.Text = "ドライラン", .Location = New Point(810, 50), .Size = New Size(80, 23)}
         AddHandler btnDryRun.Click, AddressOf BtnDryRun_Click
+        btnProfileExport = New Button With {.Text = "プロファイル書出", .Location = New Point(900, 24), .Size = New Size(120, 23)}
+        AddHandler btnProfileExport.Click, AddressOf BtnProfileExport_Click
+        btnProfileImport = New Button With {.Text = "プロファイル読込", .Location = New Point(900, 50), .Size = New Size(120, 23)}
+        AddHandler btnProfileImport.Click, AddressOf BtnProfileImport_Click
+        Width = Math.Max(Width, 1050)
 
         Controls.AddRange({lblPreset, presetCombo, btnPresetSave, btnPresetDelete, chkWatch, chkForce,
-                           lblInput, txtInputFolder, btnBrowseInput, lblExt, txtExtensions, chkSubfolders, btnDryRun})
+                           lblInput, txtInputFolder, btnBrowseInput, lblExt, txtExtensions, chkSubfolders, btnDryRun,
+                           btnProfileExport, btnProfileImport})
 
         watchTimer = New System.Windows.Forms.Timer With {.Interval = 2000}
         AddHandler watchTimer.Tick, AddressOf WatchTimer_Tick
@@ -212,6 +220,71 @@ Public Class Form1
         End If
     End Sub
 
+
+    ' プロファイル書き出し (Hub 489): プリセットのフォルダ/ドロップレット対応を1ファイルへ
+    Private Sub BtnProfileExport_Click(sender As Object, e As EventArgs)
+        Try
+            Dim mappings = MappingProfileLogic.BuildMappingsFromPresets(presetStore.Presets)
+            If mappings.Count = 0 AndAlso ComboBox1.SelectedItem IsNot Nothing AndAlso txtInputFolder.Text.Trim() <> "" Then
+                mappings.Add(New DropletFolderMapping With {.FolderPath = txtInputFolder.Text.Trim(), .DropletPath = ComboBox1.SelectedItem.ToString()})
+            End If
+            If mappings.Count = 0 Then
+                MessageBox.Show("書き出せる対応がありません。プリセットを保存するか、入力フォルダとドロップレットを指定してください。", "プロファイル書出")
+                Return
+            End If
+            Using sfd As New SaveFileDialog()
+                sfd.Filter = "プロファイル (*.json)|*.json"
+                sfd.FileName = "droplet-profile.json"
+                If sfd.ShowDialog() <> DialogResult.OK Then Return
+                MappingProfileLogic.ExportToFile(sfd.FileName, mappings)
+                Log($"プロファイルを書き出しました: {sfd.FileName} ({mappings.Count}件)")
+                MessageBox.Show($"対応 {mappings.Count} 件を書き出しました。", "プロファイル書出")
+            End Using
+        Catch ex As Exception
+            Log($"プロファイル書き出しでエラーが発生しました: {ex.Message}")
+            MessageBox.Show(ex.Message, "プロファイル書出")
+        End Try
+    End Sub
+
+    ' プロファイル読み込み (Hub 489): 検証結果(件数・不正行の警告)を表示してからプリセットへ反映する
+    Private Sub BtnProfileImport_Click(sender As Object, e As EventArgs)
+        Try
+            Using ofd As New OpenFileDialog()
+                ofd.Filter = "プロファイル (*.json)|*.json"
+                If ofd.ShowDialog() <> DialogResult.OK Then Return
+                Dim result = MappingProfileLogic.ImportFromFile(ofd.FileName)
+                For Each w In result.Warnings
+                    Log($"プロファイル警告: {w}")
+                Next
+                If result.ValidCount = 0 Then
+                    MessageBox.Show("有効な対応がありませんでした。" & vbCrLf & String.Join(vbCrLf, result.Warnings), "プロファイル読込")
+                    Return
+                End If
+                Dim usedNames As New HashSet(Of String)(presetStore.Presets.Select(Function(p) p.Name), StringComparer.OrdinalIgnoreCase)
+                For Each m In result.Mappings
+                    Dim baseName = "移行-" & If(String.IsNullOrEmpty(Path.GetFileName(m.FolderPath.TrimEnd("\"c))), "フォルダ", Path.GetFileName(m.FolderPath.TrimEnd("\"c)))
+                    Dim name = baseName
+                    Dim n = 2
+                    While Not usedNames.Add(name)
+                        name = baseName & n.ToString()
+                        n += 1
+                    End While
+                    presetStore.Upsert(New JobPreset With {.Name = name, .DropletPath = m.DropletPath,
+                        .InputFolder = m.FolderPath, .Extensions = ".png;.jpg;.jpeg;.tiff;.bmp", .IncludeSubfolders = True})
+                    If Not ComboBox1.Items.Contains(m.DropletPath) Then ComboBox1.Items.Add(m.DropletPath)
+                Next
+                SavePaths()
+                RefreshPresetCombo()
+                Log($"プロファイルを読み込みました: {result.SummaryText()}")
+                Dim msg = $"読み込み結果: {result.SummaryText()}"
+                If result.Warnings.Count > 0 Then msg &= vbCrLf & String.Join(vbCrLf, result.Warnings)
+                MessageBox.Show(msg, "プロファイル読込")
+            End Using
+        Catch ex As Exception
+            Log($"プロファイル読み込みでエラーが発生しました: {ex.Message}")
+            MessageBox.Show(ex.Message, "プロファイル読込")
+        End Try
+    End Sub
 
     ' ドライラン: 実行処理を呼ばず、対象ファイルと対象外(理由付き)を表形式で表示する
     Private Sub BtnDryRun_Click(sender As Object, e As EventArgs)

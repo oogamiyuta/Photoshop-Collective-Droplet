@@ -140,6 +140,9 @@ Public Module SelfTest
         Dim dryOverlap = DropletJobLogic.BuildDryRun({inDir, inDir}, exts, True)
         Check("ドライラン対象外も重複除去", dryOverlap.TargetCount = 2 AndAlso dryOverlap.ExcludedCount = 1)
 
+        ' プロファイル書き出し/読み込み/検証 (Hub 489)
+        Check("プロファイル検証全件合格", MappingProfileSelfTest.RunAll().Count = 0)
+
         ' 直列キュー重複除去
         Dim queue As New FolderJobQueue()
         Dim job1 As New FolderJob With {.DropletPath = "drop.exe", .FolderPath = inDir}
