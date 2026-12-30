@@ -342,6 +342,19 @@ Public Class Form1
             MessageBox.Show("対象ファイルがありません。画像・フォルダを追加するか入力フォルダを指定してください。", "スタート")
             Return
         End If
+        ' 開始前チェック(Hub 548): ドロップレット実行ファイルと処理対象フォルダの実在を実行前に点検し、問題があれば開始しない
+        Dim jobFolders As New List(Of String)()
+        For Each j In jobs
+            jobFolders.Add(j.FolderPath)
+        Next
+        Dim preRun = DropletJobLogic.BuildPreRunCheck(dropletPath, jobFolders)
+        If Not preRun.IsOk Then
+            Dim msg = "開始前チェックで問題が見つかりました:" & vbCrLf & String.Join(vbCrLf, preRun.Problems)
+            Log(msg.Replace(vbCrLf, " / "))
+            MessageBox.Show(msg, "開始前チェック")
+            Return
+        End If
+        Log($"開始前チェック合格: {dropletPath} / 対象フォルダ {jobs.Count} 件")
         For Each job In jobs
             If Not chkForce.Checked AndAlso
                completionStore.IsCompleted(job.DropletPath, job.FolderPath, job.Files.Count) Then
