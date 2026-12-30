@@ -51,6 +51,15 @@ Public Class DryRunSummary
     End Property
 End Class
 
+Public Class PreRunCheckResult
+    Public Property Problems As New List(Of String)()
+    Public ReadOnly Property IsOk As Boolean
+        Get
+            Return Problems.Count = 0
+        End Get
+    End Property
+End Class
+
 Public Module DropletJobLogic
     Public Const DefaultMaxArgumentLength As Integer = 30000
 
@@ -120,6 +129,32 @@ Public Module DropletJobLogic
         Next
         jobs.Sort(Function(a, b) String.Compare(a.FolderPath, b.FolderPath, StringComparison.OrdinalIgnoreCase))
         Return jobs
+    End Function
+
+    ' 開始前チェック(Hub 548): 実行前にドロップレット実行ファイルの実在・形式と、処理対象フォルダ(ドロップレットの保存先フォルダ)の実在をまとめて点検する。
+    Public Function BuildPreRunCheck(dropletPath As String, folderPaths As IEnumerable(Of String)) As PreRunCheckResult
+        Dim result As New PreRunCheckResult()
+        If String.IsNullOrWhiteSpace(dropletPath) Then
+            result.Problems.Add("ドロップレットが選択されていません")
+        Else
+            If Not dropletPath.Trim().EndsWith(".exe", StringComparison.OrdinalIgnoreCase) Then
+                result.Problems.Add($"ドロップレットが.exeではありません: {dropletPath}")
+            End If
+            If Not File.Exists(dropletPath) Then
+                result.Problems.Add($"ドロップレット実行ファイルが存在しません: {dropletPath}")
+            End If
+        End If
+        If folderPaths IsNot Nothing Then
+            Dim seen As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+            For Each folder In folderPaths
+                If String.IsNullOrWhiteSpace(folder) Then Continue For
+                If Not seen.Add(folder) Then Continue For
+                If Not Directory.Exists(folder) Then
+                    result.Problems.Add($"処理対象フォルダが存在しません: {folder}")
+                End If
+            Next
+        End If
+        Return result
     End Function
 
     ' ドライラン: 実行処理を呼ばず、投入項目から対象ファイルと対象外(理由付き)だけを列挙する。

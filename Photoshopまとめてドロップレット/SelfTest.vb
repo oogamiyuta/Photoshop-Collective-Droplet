@@ -140,6 +140,17 @@ Public Module SelfTest
         Dim dryOverlap = DropletJobLogic.BuildDryRun({inDir, inDir}, exts, True)
         Check("ドライラン対象外も重複除去", dryOverlap.TargetCount = 2 AndAlso dryOverlap.ExcludedCount = 1)
 
+        ' 開始前チェック (Hub 548): ドロップレット実行ファイルと処理対象フォルダの実在を点検する
+        Dim fakeExe = Path.Combine(root, "drop.exe")
+        File.WriteAllText(fakeExe, "x")
+        Check("開始前チェック合格", DropletJobLogic.BuildPreRunCheck(fakeExe, {inDir}).IsOk)
+        Check("開始前チェック未選択", Not DropletJobLogic.BuildPreRunCheck("", {inDir}).IsOk)
+        Check("開始前チェック存在しない実行ファイル", Not DropletJobLogic.BuildPreRunCheck(Path.Combine(root, "none.exe"), {inDir}).IsOk)
+        Check("開始前チェック.exeでない", Not DropletJobLogic.BuildPreRunCheck(Path.Combine(inDir, "b.txt"), {inDir}).IsOk)
+        Check("開始前チェック存在しないフォルダ", Not DropletJobLogic.BuildPreRunCheck(fakeExe, {Path.Combine(root, "missing-folder")}).IsOk)
+        Dim preRunMulti = DropletJobLogic.BuildPreRunCheck(Path.Combine(root, "none.exe"), {Path.Combine(root, "missing-folder")})
+        Check("開始前チェック問題を複数収集", preRunMulti.Problems.Count = 2)
+
         ' プロファイル書き出し/読み込み/検証 (Hub 489)
         Check("プロファイル検証全件合格", MappingProfileSelfTest.RunAll().Count = 0)
 
