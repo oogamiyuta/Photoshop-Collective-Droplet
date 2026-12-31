@@ -390,15 +390,39 @@ Public Class Form1
     ' 引数長で分割し、各投入の終了を確認してから次へ進む直列実行
     Private Async Function ExecuteFolderJobAsync(job As FolderJob) As Task(Of Boolean)
         Dim chunks = DropletJobLogic.SplitByArgumentLength(job.Files)
+        Dim before As Dictionary(Of String, DateTime) = Nothing
+        Try
+            before = DropletJobLogic.SnapshotOutputFiles(job.FolderPath)
+        Catch ex As Exception
+            Log($"出力検証の開始前記録に失敗しました: {job.FolderPath} / {ex.Message}")
+        End Try
+        Dim attempted As New List(Of String)()
+        Dim ok = True
         For i = 0 To chunks.Count - 1
             Log($"実行中 ({i + 1}/{chunks.Count}): {job.FolderPath} {chunks(i).Count}件")
+            attempted.AddRange(chunks(i))
             Dim exitCode = Await ExecuteChunkAsync(job.DropletPath, chunks(i))
             If exitCode <> 0 Then
                 Log($"ドロップレットが終了コード {exitCode} で終了しました: {job.FolderPath}")
-                Return False
+                ok = False
+                Exit For
             End If
         Next
-        Return True
+        If before IsNot Nothing Then
+            Try
+                Dim after = DropletJobLogic.SnapshotOutputFiles(job.FolderPath)
+                Dim missing = DropletJobLogic.FindUngeneratedFiles(attempted, before, after)
+                If missing.Count > 0 Then
+                    Log($"出力未生成 (同名の出力が新規作成・更新されていません): {missing.Count}件")
+                    For Each filePath In missing
+                        Log($"出力未生成: {filePath}")
+                    Next
+                End If
+            Catch ex As Exception
+                Log($"出力検証に失敗しました: {job.FolderPath} / {ex.Message}")
+            End Try
+        End If
+        Return ok
     End Function
 
     Private Async Function ExecuteChunkAsync(dropletPath As String, imageFiles As List(Of String)) As Task(Of Integer)

@@ -67,6 +67,30 @@ Public Module SelfTest
             {Path.Combine(inDir, "a.png"), Path.Combine(inDir, "a.png"), Path.Combine(inDir, "b.txt")}, exts, True)
         Check("ファイル重複除去と非対象除外", fileJobs.Count = 1 AndAlso fileJobs(0).Files.Count = 1)
 
+        ' 出力検証: 新規生成・更新・未生成を更新時刻の前後比較で判定する
+        Dim outputDir = Path.Combine(root, "output")
+        Directory.CreateDirectory(outputDir)
+        Dim updatedOutput = Path.Combine(outputDir, "updated.jpg")
+        Dim unchangedOutput = Path.Combine(outputDir, "unchanged.jpg")
+        File.WriteAllText(updatedOutput, "old")
+        File.WriteAllText(unchangedOutput, "old")
+        Dim oldTime = New DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+        File.SetLastWriteTimeUtc(updatedOutput, oldTime)
+        Dim outputBefore = DropletJobLogic.SnapshotOutputFiles(outputDir)
+        File.WriteAllText(Path.Combine(outputDir, "new.jpg"), "new")
+        File.SetLastWriteTimeUtc(updatedOutput, oldTime.AddMinutes(1))
+        Dim outputAfter = DropletJobLogic.SnapshotOutputFiles(outputDir)
+        Dim newInput = Path.Combine(root, "new.png")
+        Dim updatedInput = Path.Combine(root, "updated.png")
+        Dim unchangedInput = Path.Combine(root, "unchanged.png")
+        Dim missingInput = Path.Combine(root, "missing.png")
+        Dim ungenerated = DropletJobLogic.FindUngeneratedFiles(
+            {newInput, updatedInput, unchangedInput, missingInput}, outputBefore, outputAfter)
+        Check("出力の新規生成を検出", Not ungenerated.Contains(newInput))
+        Check("出力の更新を検出", Not ungenerated.Contains(updatedInput))
+        Check("出力の未生成を検出", ungenerated.Count = 2 AndAlso
+              ungenerated.Contains(unchangedInput) AndAlso ungenerated.Contains(missingInput))
+
         ' 引数分割
         Dim many = Enumerable.Range(1, 100).Select(Function(i) $"C:\images\folder {i}\file{i}.png").ToList()
         Dim chunks = DropletJobLogic.SplitByArgumentLength(many, 200)
