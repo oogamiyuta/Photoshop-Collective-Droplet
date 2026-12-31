@@ -63,6 +63,29 @@ End Class
 Public Module DropletJobLogic
     Public Const DefaultMaxArgumentLength As Integer = 30000
 
+    ' 出力先の直下を記録する。拡張子が変わる保存にも対応するため全ファイルを対象にする。
+    Public Function SnapshotOutputFiles(folder As String) As Dictionary(Of String, DateTime)
+        Dim snapshot As New Dictionary(Of String, DateTime)(StringComparer.OrdinalIgnoreCase)
+        For Each filePath In Directory.EnumerateFiles(folder, "*", SearchOption.TopDirectoryOnly)
+            snapshot(Path.GetFileName(filePath)) = File.GetLastWriteTimeUtc(filePath)
+        Next
+        Return snapshot
+    End Function
+
+    ' 入力と同じ拡張子を除くファイル名を持つ出力が新規作成または更新されたかを確認する。
+    Public Function FindUngeneratedFiles(files As IEnumerable(Of String),
+                                         before As Dictionary(Of String, DateTime),
+                                         after As Dictionary(Of String, DateTime)) As List(Of String)
+        Dim changed As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        For Each entry In after
+            Dim previous As DateTime
+            If Not before.TryGetValue(entry.Key, previous) OrElse previous <> entry.Value Then
+                changed.Add(Path.GetFileNameWithoutExtension(entry.Key))
+            End If
+        Next
+        Return files.Where(Function(f) Not changed.Contains(Path.GetFileNameWithoutExtension(f))).ToList()
+    End Function
+
     Public Function NormalizeExtensions(text As String) As List(Of String)
         Dim result As New List(Of String)()
         If String.IsNullOrWhiteSpace(text) Then Return result
