@@ -10,6 +10,13 @@ Public Class Form1
     Private presetStore As PresetStore
     Private completionStore As CompletionStore
     Private ReadOnly jobQueue As New FolderJobQueue()
+    Private ReadOnly heldJobs As New HeldFolderJobs()
+
+    Private Enum FolderJobOutcome
+        Completed
+        Failed
+        TimedOut
+    End Enum
     Private ReadOnly queueGate As New SemaphoreSlim(1, 1)
     Private watcher As FileSystemWatcher
     Private watchTimer As System.Windows.Forms.Timer
@@ -373,11 +380,15 @@ Public Class Form1
         Try
             Dim job As FolderJob = Nothing
             While jobQueue.TryDequeue(job)
-                Dim ok = Await ExecuteFolderJobAsync(job)
-                If ok Then
+                Dim outcome = Await ExecuteFolderJobAsync(job)
+                If outcome = FolderJobOutcome.Completed Then
                     completionStore.MarkCompleted(job.DropletPath, job.FolderPath, job.Files.Count)
                     Log($"処理が完了しました: {job.FolderPath} ({job.Files.Count}件)")
                     SpeakNotification($"処理が完了しました: {Path.GetFileName(job.FolderPath.TrimEnd("\"c))}")
+                ElseIf outcome = FolderJobOutcome.TimedOut Then
+                    Dim reason = $"{DropletJobLogic.DefaultFolderTimeoutMinutes}分でタイムアウト"
+                    heldJobs.Add(job, reason, DateTime.Now)
+                    Log($"タイムアウトのためフォルダを保留に移しました ({reason}): {job.FolderPath}")
                 Else
                     Log($"処理に失敗しました(完了記録なし・再実行で再開できます): {job.FolderPath}")
                 End If
@@ -388,7 +399,8 @@ Public Class Form1
     End Function
 
     ' 引数長で分割し、各投入の終了を確認してから次へ進む直列実行
-    Private Async Function ExecuteFolderJobAsync(job As FolderJob) As Task(Of Boolean)
+    Private Async Function ExecuteFolderJobAsync(job As FolderJob) As Task(Of FolderJobOutcome)
+        Dim startedAt = DateTime.UtcNow
         Dim chunks = DropletJobLogic.SplitByArgumentLength(job.Files)
         Dim before As Dictionary(Of String, DateTime) = Nothing
         Try
@@ -397,14 +409,23 @@ Public Class Form1
             Log($"出力検証の開始前記録に失敗しました: {job.FolderPath} / {ex.Message}")
         End Try
         Dim attempted As New List(Of String)()
-        Dim ok = True
+        Dim outcome = FolderJobOutcome.Completed
         For i = 0 To chunks.Count - 1
             Log($"実行中 ({i + 1}/{chunks.Count}): {job.FolderPath} {chunks(i).Count}件")
             attempted.AddRange(chunks(i))
-            Dim exitCode = Await ExecuteChunkAsync(job.DropletPath, chunks(i))
-            If exitCode <> 0 Then
+            Dim remaining = TimeSpan.FromMinutes(DropletJobLogic.DefaultFolderTimeoutMinutes) - (DateTime.UtcNow - startedAt)
+            If remaining <= TimeSpan.Zero Then
+                outcome = FolderJobOutcome.TimedOut
+                Exit For
+            End If
+            Dim timeoutMs = CInt(Math.Min(Integer.MaxValue, Math.Ceiling(remaining.TotalMilliseconds)))
+            Dim exitCode = Await ExecuteChunkAsync(job.DropletPath, chunks(i), timeoutMs)
+            If exitCode = -2 Then
+                outcome = FolderJobOutcome.TimedOut
+                Exit For
+            ElseIf exitCode <> 0 Then
                 Log($"ドロップレットが終了コード {exitCode} で終了しました: {job.FolderPath}")
-                ok = False
+                outcome = FolderJobOutcome.Failed
                 Exit For
             End If
         Next
@@ -422,10 +443,10 @@ Public Class Form1
                 Log($"出力検証に失敗しました: {job.FolderPath} / {ex.Message}")
             End Try
         End If
-        Return ok
+        Return outcome
     End Function
 
-    Private Async Function ExecuteChunkAsync(dropletPath As String, imageFiles As List(Of String)) As Task(Of Integer)
+    Private Async Function ExecuteChunkAsync(dropletPath As String, imageFiles As List(Of String), timeoutMs As Integer) As Task(Of Integer)
         Dim startInfo As New ProcessStartInfo With {
             .FileName = dropletPath,
             .Arguments = DropletJobLogic.BuildArguments(imageFiles),
@@ -434,7 +455,16 @@ Public Class Form1
         Try
             Using process As New Process With {.StartInfo = startInfo}
                 process.Start()
-                Await Task.Run(Sub() process.WaitForExit())
+                Dim exited = Await Task.Run(Function() process.WaitForExit(timeoutMs))
+                If Not exited Then
+                    Try
+                        process.Kill()
+                    Catch ex As InvalidOperationException
+                        If Not process.HasExited Then Throw
+                    End Try
+                    Await Task.Run(Sub() process.WaitForExit())
+                    Return -2
+                End If
                 Return process.ExitCode
             End Using
         Catch ex As Exception
