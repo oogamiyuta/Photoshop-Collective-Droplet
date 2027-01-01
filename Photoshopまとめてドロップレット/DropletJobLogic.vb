@@ -62,6 +62,11 @@ End Class
 
 Public Module DropletJobLogic
     Public Const DefaultMaxArgumentLength As Integer = 30000
+    Public Const DefaultFolderTimeoutMinutes As Integer = 30
+
+    Public Function IsFolderTimedOut(startedAt As DateTime, now As DateTime, timeoutMinutes As Integer) As Boolean
+        Return timeoutMinutes > 0 AndAlso (now - startedAt).TotalMinutes > timeoutMinutes
+    End Function
 
     ' 出力先の直下を記録する。拡張子が変わる保存にも対応するため全ファイルを対象にする。
     Public Function SnapshotOutputFiles(folder As String) As Dictionary(Of String, DateTime)
@@ -466,4 +471,41 @@ Public Class FolderJobQueue
             Return _queue.Count
         End Get
     End Property
+End Class
+
+' タイムアウトなどで保留したフォルダを保持する。
+Public Class HeldFolderJob
+    Public Property DropletPath As String = ""
+    Public Property FolderPath As String = ""
+    Public Property FileCount As Integer
+    Public Property HeldAt As DateTime
+    Public Property Reason As String = ""
+End Class
+
+Public Class HeldFolderJobs
+    Private ReadOnly _items As New List(Of HeldFolderJob)()
+    Private ReadOnly _keys As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+
+    Public Sub Add(job As FolderJob, reason As String, heldAt As DateTime)
+        If Not _keys.Add(job.DropletPath & "|" & job.FolderPath) Then Return
+        _items.Add(New HeldFolderJob With {
+            .DropletPath = job.DropletPath, .FolderPath = job.FolderPath,
+            .FileCount = job.Files.Count, .HeldAt = heldAt, .Reason = reason})
+    End Sub
+
+    Public ReadOnly Property Items As IReadOnlyList(Of HeldFolderJob)
+        Get
+            Return _items.AsReadOnly()
+        End Get
+    End Property
+
+    Public ReadOnly Property Count As Integer
+        Get
+            Return _items.Count
+        End Get
+    End Property
+
+    Public Function FormatSummary() As String
+        Return String.Join(Environment.NewLine, _items.Select(Function(item) $"保留中: {item.FolderPath} ({item.FileCount}件) - {item.Reason}"))
+    End Function
 End Class

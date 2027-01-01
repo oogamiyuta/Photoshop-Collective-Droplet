@@ -178,6 +178,19 @@ Public Module SelfTest
         ' プロファイル書き出し/読み込み/検証 (Hub 489)
         Check("プロファイル検証全件合格", MappingProfileSelfTest.RunAll().Count = 0)
 
+        ' フォルダ単位のタイムアウトと保留 (Hub 372)
+        Dim startedAt As New DateTime(2026, 1, 1)
+        Check("タイムアウト直前", Not DropletJobLogic.IsFolderTimedOut(startedAt, startedAt.AddMinutes(30).AddTicks(-1), 30))
+        Check("タイムアウト超過", DropletJobLogic.IsFolderTimedOut(startedAt, startedAt.AddMinutes(30).AddTicks(1), 30))
+        Check("タイムアウト無効", Not DropletJobLogic.IsFolderTimedOut(startedAt, startedAt.AddDays(1), 0))
+        Dim held As New HeldFolderJobs()
+        Dim heldJob As New FolderJob With {.DropletPath = "drop.exe", .FolderPath = inDir}
+        heldJob.Files.Add("image.png")
+        held.Add(heldJob, "タイムアウト", startedAt)
+        held.Add(heldJob, "重複", startedAt)
+        Check("保留の重複除去", held.Count = 1 AndAlso held.Items(0).FileCount = 1)
+        Check("保留一覧", held.FormatSummary().Contains(inDir) AndAlso held.FormatSummary().Contains("保留"))
+
         ' 直列キュー重複除去
         Dim queue As New FolderJobQueue()
         Dim job1 As New FolderJob With {.DropletPath = "drop.exe", .FolderPath = inDir}
